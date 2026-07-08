@@ -1,0 +1,24 @@
+# The system runs on PostgreSQL end-to-end.  Start Postgres:  docker compose up -d
+# then:  export DATABASE_URL=postgresql://appt:appt@localhost:5432/appt
+
+# Data layer (required)
+psycopg[binary]>=3.2      # PostgreSQL driver (psycopg3)
+psycopg_pool>=3.2         # connection pool
+python-dotenv>=1.0        # load DATABASE_URL / OPENAI_API_KEY from a .env file
+python-dateutil>=2.9      # natural-language date resolution (daterange.py)
+
+# The agent (agent.py / tools.py): OpenAI Agents SDK + a key
+openai-agents             # Agent, Runner, @function_tool, handoffs, guardrails (Hippocratic-style)
+openai>=1.40              # also used by judge.py (LLM-as-judge faithfulness)
+
+# ── Voice layer (stt.py / tts.py / voice.py) — streaming STT + TTS ──
+deepgram-sdk>=7.0         # streaming STT (v7 API — see stt.py notes & `pip show deepgram-sdk`)
+cartesia[websockets]>=3.0 # streaming TTS (verify async shape: `pip show cartesia`)
+
+# ── WebSocket server (server.py) + browser client ──
+fastapi>=0.110
+uvicorn[standard]>=0.29   # pulls websockets + httptools for the ASGI/WS transport
+
+# ── Local-mic CLI path only (audio_io.py) — NOT needed for the browser/WebSocket server ──
+# sounddevice>=0.4
+# numpy>=1.24

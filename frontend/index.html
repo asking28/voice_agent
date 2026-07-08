@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hippocratic Voice Agent</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, system-ui, sans-serif; max-width: 640px; margin: 6vh auto; padding: 0 1rem; line-height: 1.5; }
+  h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+  .sub { color: #888; margin-top: 0; font-size: .9rem; }
+  .controls { display: flex; gap: .75rem; align-items: center; margin: 1.5rem 0; }
+  button { font-size: 1rem; padding: .6rem 1.4rem; border-radius: 999px; border: 1px solid #8884; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  #start { background: #16a34a; color: #fff; border-color: #16a34a; }
+  #stop  { background: #dc2626; color: #fff; border-color: #dc2626; }
+  #status { font-size: .9rem; color: #888; }
+  .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #bbb; margin-right: .4rem; vertical-align: middle; }
+  .dot.live { background: #16a34a; }
+  .dot.speaking { background: #2563eb; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #log { margin-top: 1.5rem; border-top: 1px solid #8883; padding-top: 1rem; font-size: .92rem; }
+  #log div { margin: .3rem 0; }
+  .muted { color: #999; }
+</style>
+</head>
+<body>
+  <h1>Hippocratic Voice Agent</h1>
+  <p class="sub">Browser mic → WebSocket → streaming STT · LLM · TTS → audio back. Click <b>Start</b>, allow the mic, and talk. Interrupt any time (barge-in).</p>
+
+  <div class="controls">
+    <button id="start">Start call</button>
+    <button id="stop" disabled>End call</button>
+    <span id="status"><span class="dot"></span>idle</span>
+  </div>
+
+  <div id="log"></div>
+
+<script>
+// ── Audio format contract — must mirror backend/config.py ──
+const RATE_IN  = 16000;   // uplink to Deepgram  (linear16, mono)
+const RATE_OUT = 44100;   // downlink from Cartesia (pcm_s16le, mono)
+
+let ws, micCtx, playCtx, micStream, workletNode;
+let nextStartTime = 0;                 // playback scheduling cursor (jitter buffer)
+const scheduled = new Set();           // live AudioBufferSourceNodes, for barge-in stop()
+
+const $ = (id) => document.getElementById(id);
+function setStatus(cls, text) { $("status").innerHTML = `<span class="dot ${cls}"></span>${text}`; }
+function log(text, muted) {
+  const d = document.createElement("div");
+  if (muted) d.className = "muted";
+  d.textContent = text;
+  $("log").prepend(d);
+}
+
+// ── AudioWorklet processor (loaded from a Blob URL so this stays a single file) ──
+// Downsamples each render quantum to 16 kHz, converts Float32→Int16 LE, batches ~20 ms, posts it.
+const WORKLET_SRC = `
+class MicProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._ratio = sampleRate / ${RATE_IN};   // e.g. 48000/16000 = 3 (nearest-neighbor decimation)
+    this._frame = new Int16Array(320);        // 320 samples @16k = 20 ms
+    this._n = 0;
+  }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];     // mono channel 0, Float32 (~128), or undefined if idle
+    if (!ch) return true;
+    const outLen = Math.floor(ch.length / this._ratio);
+    for (let i = 0; i < outLen; i++) {
+      let s = ch[Math.floor(i * this._ratio)];
+      s = Math.max(-1, Math.min(1, s));
+      this._frame[this._n++] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      if (this._n === this._frame.length) {
+        const buf = this._frame.buffer.slice(0);            // copy out the 20 ms frame
+        this.port.postMessage(buf, [buf]);                  // transfer (zero-copy)
+        this._n = 0;
+      }
+    }
+    return true;                                            // keep the processor alive
+  }
+}
+registerProcessor('mic-processor', MicProcessor);
+`;
+
+async function start() {
+  $("start").disabled = true;
+  setStatus("", "connecting…");
+
+  // 1) WebSocket first, so we're ready to stream the moment the mic opens.
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = onWsMessage;
+  ws.onclose = () => { setStatus("", "disconnected"); teardown(); };
+  ws.onerror = () => log("[websocket error]", true);
+  await new Promise((res, rej) => { ws.onopen = res; ws.addEventListener("error", rej, { once: true }); });
+  ws.send(JSON.stringify({ type: "start" }));
+
+  // 2) Playback context at 44.1 kHz (resumed under the Start user-gesture → autoplay policy satisfied).
+  try { playCtx = new AudioContext({ sampleRate: RATE_OUT }); }
+  catch { playCtx = new AudioContext(); }                   // some browsers ignore the option; buffers still carry 44.1k
+  await playCtx.resume();
+  nextStartTime = 0;
+
+  // 3) Mic capture → worklet → WS (binary Int16 @16k).
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+  });
+  micCtx = new AudioContext();                              // typically 48 kHz (hardware)
+  const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "application/javascript" }));
+  await micCtx.audioWorklet.addModule(url);
+  URL.revokeObjectURL(url);
+  const src = micCtx.createMediaStreamSource(micStream);
+  workletNode = new AudioWorkletNode(micCtx, "mic-processor");
+  workletNode.port.onmessage = (e) => {                     // e.data = ArrayBuffer of Int16 LE
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(e.data);
+  };
+  src.connect(workletNode);                                 // NOT connected to destination — don't echo our own mic
+
+  $("stop").disabled = false;
+  setStatus("live", "listening");
+  log("Call started. Say hello 👋", true);
+}
+
+// ── Inbound: binary = TTS PCM (44.1k mono Int16 LE); text = JSON control ──
+function onWsMessage(ev) {
+  if (typeof ev.data === "string") {
+    let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === "flush")   { flushPlayback(); log("— [barge-in]", true); }
+    if (msg.type === "caption") log(`${msg.who || "agent"}: ${msg.text}`);
+    if (msg.type === "status")  setStatus(msg.state === "speaking" ? "speaking" : "live", msg.text || "listening");
+    return;
+  }
+  const i16 = new Int16Array(ev.data);
+  const f32 = new Float32Array(i16.length);
+  for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 0x8000;   // Int16 → Float32 [-1,1)
+
+  const buf = playCtx.createBuffer(1, f32.length, RATE_OUT);       // buffer carries its own 44.1k rate
+  buf.copyToChannel(f32, 0);
+  const node = playCtx.createBufferSource();
+  node.buffer = buf;
+  node.connect(playCtx.destination);
+
+  const now = playCtx.currentTime;
+  if (nextStartTime < now) nextStartTime = now + 0.05;             // 50 ms cushion after a gap/underrun
+  node.start(nextStartTime);
+  nextStartTime += buf.duration;                                   // schedule back-to-back
+  scheduled.add(node);
+  node.onended = () => scheduled.delete(node);
+  setStatus("speaking", "agent speaking");
+}
+
+// ── Barge-in: stop & drop everything already scheduled, reset the cursor ──
+function flushPlayback() {
+  for (const n of scheduled) { try { n.stop(); } catch (_) {} }
+  scheduled.clear();
+  nextStartTime = 0;
+  setStatus("live", "listening");
+}
+
+function stop() {
+  try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "stop" })); } catch (_) {}
+  if (ws) { try { ws.close(); } catch (_) {} }
+  teardown();
+}
+
+function teardown() {
+  flushPlayback();
+  if (workletNode) { try { workletNode.disconnect(); } catch (_) {} workletNode = null; }
+  if (micStream)   { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  if (micCtx)  { try { micCtx.close(); } catch (_) {} micCtx = null; }
+  if (playCtx) { try { playCtx.close(); } catch (_) {} playCtx = null; }
+  $("start").disabled = false;
+  $("stop").disabled = true;
+  setStatus("", "idle");
+}
+
+$("start").addEventListener("click", () => start().catch((e) => { log("[start failed] " + e, true); teardown(); }));
+$("stop").addEventListener("click", stop);
+</script>
+</body>
+</html>
