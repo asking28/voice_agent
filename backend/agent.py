@@ -6,18 +6,18 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))   
 
 try:
     from agents import (Agent, Runner, input_guardrail, GuardrailFunctionOutput,
-                        InputGuardrailTripwireTriggered, SQLiteSession, set_tracing_disabled)
+                        InputGuardrailTripwireTriggered, SQLiteSession)
 except ImportError as e:
     raise SystemExit("agent.py needs the OpenAI Agents SDK:  pip install openai-agents") from e
 
 from openai.types.responses import ResponseTextDeltaEvent   # raw assistant text-delta event (streaming)
 
-# The SDK uploads run traces to OpenAI by default; Zero-Data-Retention orgs reject that
-# (403 zdr_forbidden). Disable it unless you opt back in with OPENAI_AGENTS_DISABLE_TRACING=0.
-# (ZDR is desirable for a PHI workload — send observability to your own store instead: see
-# observability.py + the audit_log.)
-if os.getenv("OPENAI_AGENTS_DISABLE_TRACING", "1") != "0":
-    set_tracing_disabled(True)
+# The SDK uploads run traces to OpenAI by default; a Zero-Data-Retention PHI workload must not do that.
+# setup_tracing() routes the agent/LLM/tool/guardrail spans to LANGFUSE instead (never to OpenAI) when
+# LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY are set, and otherwise leaves SDK tracing fully disabled — the
+# ZDR-safe default. See tracing.py; observability.py + the audit_log remain the local event backbone.
+from tracing import setup_tracing
+setup_tracing()
 
 from datetime import datetime
 from zoneinfo import ZoneInfo

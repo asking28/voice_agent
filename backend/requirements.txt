@@ -11,6 +11,11 @@ python-dateutil>=2.9      # natural-language date resolution (daterange.py)
 openai-agents             # Agent, Runner, @function_tool, handoffs, guardrails (Hippocratic-style)
 openai>=1.40              # also used by judge.py (LLM-as-judge faithfulness)
 
+# ── Optional: Langfuse tracing of the agent (tracing.py). Inactive unless LANGFUSE_PUBLIC_KEY/SECRET_KEY
+#    are set; when on, agent/LLM/tool/guardrail spans go to Langfuse, never to OpenAI (ZDR-safe). ──
+langfuse>=3.0                                 # observability store + OpenTelemetry exporter (tested on 4.x)
+openinference-instrumentation-openai-agents   # bridges Agents SDK tracing → OpenTelemetry → Langfuse
+
 # ── Voice layer (stt.py / tts.py / voice.py) — streaming STT + TTS ──
 deepgram-sdk>=7.0         # streaming STT (v7 API — see stt.py notes & `pip show deepgram-sdk`)
 cartesia[websockets]>=3.0 # streaming TTS (verify async shape: `pip show cartesia`)

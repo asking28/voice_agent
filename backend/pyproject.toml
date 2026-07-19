@@ -15,6 +15,10 @@ dependencies = [
     "deepgram-sdk>=7.4.0",           # streaming STT (voice layer: stt.py)
     "fastapi>=0.110",                # WebSocket server (server.py)
     "uvicorn[standard]>=0.29",       # ASGI/WS transport — pulls websockets + httptools
+    # Optional Langfuse tracing (tracing.py) — dormant unless LANGFUSE_PUBLIC_KEY/SECRET_KEY are set; when
+    # active, agent spans go to Langfuse, never to OpenAI (ZDR-safe).
+    "langfuse>=3.0",                             # observability store + OpenTelemetry exporter (tested on 4.x)
+    "openinference-instrumentation-openai-agents",  # Agents SDK tracing → OpenTelemetry → Langfuse bridge
 ]
 
 # A flat collection of scripts/modules, not a distributable package — uv manages the venv + deps

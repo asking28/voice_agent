@@ -25,7 +25,7 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 
-app = FastAPI(title="Hippocratic voice booking agent — WebSocket transport")
+app = FastAPI(title="Appointment voice booking agent — WebSocket transport")
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -60,6 +60,12 @@ class RemoteSpeaker:
     def flush(self):
         try:
             self._ctrl_q.put_nowait({"type": "flush"})
+        except asyncio.QueueFull:
+            pass
+
+    def caption(self, who: str, text: str):
+        try:
+            self._ctrl_q.put_nowait({"type": "caption", "who": who, "text": text})
         except asyncio.QueueFull:
             pass
 

@@ -143,7 +143,7 @@ async def groundedness_golden():
     """No-API hallucination check: each golden (reply, tool_results) pair is judged by BOTH
     grounding.check_grounding AND make_judge() (MockJudge without a key, real LLMJudge with one). With a
     key we add a *paraphrased* case the regex can't catch — the reason the semantic LLM judge exists."""
-    tool = {"ok": True, "appointment_id": 7, "provider": "Dr. Lee", "when": "Thu, Jul 9 at 9:00 AM EDT"}
+    tool = {"ok": True, "appointment_id": 7, "provider": "Dr. Lee", "when": "Thursday, July 9 at 9:00 AM Eastern time"}
     golden = [   # (reply, tool_results, expect_grounded)
         ("You're booked with Dr. Lee at 9:00 AM. Confirmation number 7.", [tool], True),
         ("You're all set for 3:30 PM — confirmation 999.",                [tool], False),

@@ -16,6 +16,16 @@ from zoneinfo import ZoneInfo
 
 UTC = ZoneInfo("UTC")
 
+# Spoken timezone names for TTS — keyed off the IANA zone (DST-independent, so "Eastern time" covers
+# both EST and EDT). We SAY these instead of the %Z abbreviation, which TTS reads as letters ("E-D-T").
+_SPOKEN_TZ = {
+    "America/New_York": "Eastern time", "America/Chicago": "Central time",
+    "America/Denver": "Mountain time",  "America/Phoenix": "Mountain time",
+    "America/Los_Angeles": "Pacific time", "America/Anchorage": "Alaska time",
+    "Pacific/Honolulu": "Hawaii time", "Europe/London": "UK time",
+    "UTC": "Coordinated Universal Time",
+}
+
 
 def to_local(dt_or_iso, tz: str) -> datetime:
     """UTC datetime (from Postgres timestamptz) OR ISO-8601 string → aware datetime in `tz`."""
@@ -26,10 +36,14 @@ def to_local(dt_or_iso, tz: str) -> datetime:
 
 
 def fmt_local(dt_or_iso, tz: str) -> str:
-    """Voice-friendly local time, with the zone spelled out so it's never ambiguous.
-    e.g. 'Wed, Jul 8 at 6:00 AM PDT'. %Z resolves to PDT/PST/EDT… by date (DST-correct)."""
+    """Voice-friendly local time, spelled out for text-to-speech: full weekday and month, the clock
+    time in numerals (TTS reads '9:00 AM' as 'nine AM'), and the timezone as spoken words so it's never
+    read as letters. e.g. 'Wednesday, July 8 at 6:00 AM Pacific time'. The zone is looked up from the
+    IANA name (DST-independent — 'Eastern time' covers EST/EDT); an unmapped zone falls back to %Z."""
     dt = to_local(dt_or_iso, tz)
-    return dt.strftime("%a, %b %d at %I:%M %p %Z").replace(" 0", " ")   # strip leading zeros
+    spoken_zone = _SPOKEN_TZ.get(tz) or dt.strftime("%Z")
+    base = dt.strftime("%A, %B %d at %I:%M %p").replace(" 0", " ")   # strip leading zeros
+    return f"{base} {spoken_zone}"
 
 
 def local_to_utc(local_naive_iso: str, tz: str) -> str:

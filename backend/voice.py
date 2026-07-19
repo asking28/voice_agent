@@ -19,10 +19,16 @@ the Agents-SDK streaming runner instead of a plain `llm.stream(messages)`. Heavy
 psycopg, openai) are lazy so the transport/echo path boots without them.
 """
 import asyncio
+import os
 import re
 from time import perf_counter
 
 from metrics import TurnMetrics
+
+# Barge-in (cancel the agent when the user starts talking mid-reply) is OFF by default: on open
+# speakers the mic hears the agent's own TTS and false-triggers it. Enable with HA_BARGE_IN=1
+# (and use headphones so the mic can't pick up the agent).
+BARGE_IN_ENABLED = os.environ.get("HA_BARGE_IN", "0") == "1"
 
 # ── Sentence chunking (verbatim from starter/orchestrator.py) — flush a full sentence to TTS on a
 #    real boundary so audio starts after sentence 1, but DON'T split on "Mr."/"Dr." abbreviations. ──
@@ -86,6 +92,7 @@ class VoiceOrchestrator:
         self.conversation_id = conversation_id
 
         self.agent_speaking = False
+        self.audio_active = False                     # True only while TTS audio is actually flowing
         self.turn_task: asyncio.Task | None = None
         self.tts_ctx = None
         self.idle = asyncio.Event(); self.idle.set()
@@ -132,7 +139,9 @@ class VoiceOrchestrator:
                     await self._cancel_turn()
                     break
                 if ev.kind == "speech_started":
-                    if self.agent_speaking:
+                    # Barge-in disabled by default (set HA_BARGE_IN=1 to enable). When on, only interrupt
+                    # while the agent is ACTUALLY speaking (audio flowing), never during its think phase.
+                    if BARGE_IN_ENABLED and self.audio_active:
                         await self._barge_in()
                 elif ev.kind == "end_of_turn":
                     await self._on_user_turn(ev.text)
@@ -146,7 +155,7 @@ class VoiceOrchestrator:
             return
         await self._cancel_turn()                            # new input supersedes any in-flight reply
         print(f"\n🧑 Patient: {text}")
-        self.agent_speaking = True
+        self._caption("patient", text)
         self.turn_task = asyncio.create_task(self._run_turn(text))
 
     async def _run_turn(self, text: str):
@@ -198,7 +207,10 @@ class VoiceOrchestrator:
             async for sentence in sentence_chunks(token_stream):
                 if metrics:
                     metrics.mark_first_audio()
-                print(f"🤖 Agent: {sentence.strip()}")
+                s = sentence.strip()
+                print(f"🤖 Agent: {s}")
+                self._caption("agent", s)
+                self.audio_active = True                     # real audio now flowing → arm barge-in
                 await self.tts_ctx.push(sentence)            # ← barge-in cancellation lands in here
             await self.tts_ctx.finish()
             if metrics:
@@ -217,8 +229,17 @@ class VoiceOrchestrator:
             raise
         finally:
             self.agent_speaking = False
+            self.audio_active = False
             self.tts_ctx = None
             self.idle.set()
+
+    def _caption(self, who: str, text: str):
+        cap = getattr(self.speaker, "caption", None)         # RemoteSpeaker (server) forwards to the client UI
+        if cap and text:
+            try:
+                cap(who, text)
+            except Exception:
+                pass
 
     async def _barge_in(self):
         print("   ⏸️  [barge-in: patient interrupted — cancelling agent + TTS]")
