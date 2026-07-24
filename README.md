@@ -20,7 +20,7 @@ at most one patient.**
 | **4. End-to-end evaluation** | [04_evaluation.md](04_evaluation.md) |
 | **Hardening: hallucination checks + observability** | [05_hallucination_and_observability.md](05_hallucination_and_observability.md) |
 | **Voice: STT & TTS** (how speech attaches to the agent) | [06_voice_and_stt_tts.md](06_voice_and_stt_tts.md) |
-| **Runnable code** | [code/](code/) — `createdb hippocratic_ai` (or docker), then `python cli.py {init,demo,test,chat}`; modules incl. `test_concurrency.py` · `agent.py` (Agents SDK) |
+
 
 ## 60-second orientation
 
@@ -33,7 +33,6 @@ at most one patient.**
 ```bash
 cd code
 pip install -r requirements.txt
-createdb hippocratic_ai                 # local Postgres  (or: docker compose up -d)
 
 python cli.py init          # create schema + tables + seed
 python cli.py demo          # search → book → race lost → cancel → waitlist-hold → audit
