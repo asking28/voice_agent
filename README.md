@@ -4,7 +4,7 @@ A patient-facing AI agent that **books, reschedules, and cancels medical appoint
 concurrent, multi-user backend — with the one invariant that must never break: **a slot is booked by
 at most one patient.**
 
-> **Why this exercise for Hippocratic:** appointment scheduling is one of their advertised
+> **Why this exercise for ** appointment scheduling is one of their advertised
 > patient-facing use cases, and a reported engineering-loop take-home was literally *"design an agent
 > call-scheduling tool accounting for client priority."* The system-design meat here — **concurrency,
 > multiple users, no double-booking** — is exactly what they'd probe. This folder covers architecture,
